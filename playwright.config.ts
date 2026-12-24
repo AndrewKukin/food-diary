@@ -1,0 +1,2 @@
+import {defineConfig,devices} from '@playwright/test';
+export default defineConfig({testDir:'./test',testMatch:'*.spec.ts',workers:2,use:{baseURL:'http://127.0.0.1:4173',acceptDownloads:true},projects:[{name:'chromium',use:{browserName:'chromium',viewport:{width:390,height:844},hasTouch:true,isMobile:true}},{name:'webkit',use:{...devices['iPhone 13'],defaultBrowserType:'webkit'}}],webServer:{command:'npm run start',url:'http://127.0.0.1:4173/healthz',reuseExistingServer:!process.env.CI},reporter:'list'});
