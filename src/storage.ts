@@ -1,5 +1,5 @@
 import {openDB,type DBSchema} from 'idb';
-import {calculate,isNumber,isPositive,keys,meals,validDate,type Entry,type Goals,type Product,type Saved} from './domain';
+import {calculate,isNumber,isPositive,keys,meals,sourceText,validDate,type Entry,type Goals,type Product,type Saved} from './domain';
 interface Schema extends DBSchema {
  entries:{key:string;value:Entry}; products:{key:string;value:Saved}; settings:{key:'goals';value:Goals};
 }
@@ -30,7 +30,7 @@ const id=(x:unknown)=>typeof x==='string'&&/^[\w:-]{1,120}$/.test(x);
 const offUrl=(x:unknown)=>typeof x==='string'&&/^https:\/\/world\.openfoodfacts\.org\/product\/\d{8,14}$/.test(x);
 function validProduct(p:unknown):p is Product{
  return record(p)&&id(p.id)&&string(p.name,250)&&!!p.name.trim()&&string(p.brand,250)&&string(p.variant,250)
- &&(p.source==='off'||p.source==='label')&&(p.url===undefined||offUrl(p.url))&&(p.barcode===undefined||(typeof p.barcode==='string'&&/^\d{8,14}$/.test(p.barcode)))
+ &&(p.source==='off'||p.source==='label'||p.source==='fndds'||p.source==='custom')&&(p.sourceDetail===undefined||string(p.sourceDetail,250))&&(p.url===undefined||(p.source==='fndds'?typeof p.url==='string'&&/^https:\/\/fdc\.nal\.usda\.gov\/food-search\?query=[\w.%!'()*~+-]+$/.test(p.url):offUrl(p.url)))&&(p.barcode===undefined||(typeof p.barcode==='string'&&/^\d{8,14}$/.test(p.barcode)))
  &&(p.packGrams===undefined||isPositive(p.packGrams))&&(p.basis===null||(record(p.basis)&&isPositive(p.basis.amount)&&(p.basis.unit==='g'||p.basis.unit==='ml')))
  &&record(p.values)&&keys.every(k=>{const v=(p.values as Record<string,unknown>)[k];return v===null||isNumber(v);});
 }
@@ -54,5 +54,5 @@ export async function restore(data:Backup){
 const cell=(s:string|number)=>{let t=String(s);if(typeof s==='string'&&/^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/u.test(t))t="'"+t;return '"'+t.replaceAll('"','""')+'"';};
 export function csv(entries:Entry[]){return '\uFEFF'+[
  ['Дата','Приём пищи','Название','Бренд','Вариант','Количество','Единица','ккал','Белки, г','Жиры, г','Углеводы, г','Источник','Карточка'],
- ...[...entries].sort((a,b)=>a.date.localeCompare(b.date)).map(e=>{const p=e.snapshot,n=calculate(p,e.amount,e.unit)!;return [e.date,e.meal,p.name,p.brand,p.variant,e.amount,e.unit==='g'?'г':'мл',...keys.map(k=>n[k]),p.source==='off'?'Open Food Facts':'С упаковки',p.url??''];})
+ ...[...entries].sort((a,b)=>a.date.localeCompare(b.date)).map(e=>{const p=e.snapshot,n=calculate(p,e.amount,e.unit)!;return [e.date,e.meal,p.name,p.brand,p.variant,e.amount,e.unit==='g'?'г':'мл',...keys.map(k=>n[k]),sourceText(p),p.url??''];})
  ].map(row=>row.map(cell).join(';')).join('\r\n')+'\r\n';}

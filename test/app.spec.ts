@@ -51,3 +51,22 @@ test('offline reload, recent item, manual, and repeat JSON import',async({page,c
  await input.setInputFiles(backup);await expect(page.getByText(/Импорт: добавлено записей — 0/)).toBeVisible();
  await page.getByRole('button',{name:'Настройки'}).click();await input.setInputFiles(backup);await expect(page.getByText(/Импорт: добавлено записей — 0/)).toBeVisible();await expect(total(page)).toHaveText('200');
 });
+test('ready dishes search and confirmation work offline with recipe variants',async({page,context})=>{
+ await page.goto('/');await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
+ await context.setOffline(true);await page.reload();await add(page);
+ await page.getByRole('button',{name:'Блюда',exact:true}).click();
+ const input=page.getByLabel('Что вы съели?');
+ const find=page.getByRole('button',{name:'Найти',exact:true});
+ await input.fill('150 г плова со свининой');await find.click();
+ await expect(page.getByText(/В справочнике нет такого блюда/)).toBeVisible();
+ await input.fill('200 г овсянки');await find.click();
+ await expect(page.getByRole('button',{name:/Овсяная каша на (воде|молоке)/})).toHaveCount(2);
+ await page.getByRole('button',{name:/Овсяная каша на воде/}).click();
+ await expect(amount(page)).toHaveValue('200');
+ await expect(page.getByText(/Это справочная оценка/)).toBeVisible();
+ await expect(page.getByRole('link',{name:/USDA FoodData Central/})).toBeVisible();
+ await expect(total(page)).toHaveText('0');
+ await page.getByRole('button',{name:'Записать в дневник'}).click();
+ await expect(page.getByText("Еда добавлена")).toBeVisible();
+ await page.reload();await expect(page.getByRole('button',{name:/Овсяная каша на воде/})).toBeVisible();
+});

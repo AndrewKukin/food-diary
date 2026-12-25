@@ -7,7 +7,7 @@ export const meals = ['Завтрак','Обед','Ужин','Перекус'] a
 export type Meal = typeof meals[number];
 export type Unit = 'g'|'ml';
 export type Basis = {unit:Unit; amount:number};
-export type Product = {id:string; name:string; brand:string; variant:string; source:'off'|'label'; url?:string; barcode?:string; basis:Basis|null; values:Values; packGrams?:number};
+export type Product = {id:string; name:string; brand:string; variant:string; source:'off'|'label'|'fndds'|'custom'; url?:string; sourceDetail?:string; barcode?:string; basis:Basis|null; values:Values; packGrams?:number};
 export type Entry = {id:string; date:string; meal:Meal; amount:number; unit:Unit; productId:string; snapshot:Product};
 export type Saved = {id:string; product:Product; favorite:boolean; lastUsed:number};
 export type Goals = Partial<Nutrition>;
@@ -32,3 +32,5 @@ export function dateAt(s:string){const d=new Date(2000,0,1,12);const [y,m,n]=s.s
 export function validDate(s:unknown):s is string {return typeof s==='string'&&/^[1-9]\d{3}-\d{2}-\d{2}$/.test(s)&&localDate(dateAt(s))===s;}
 export function shiftDate(s:string,days:number){const d=dateAt(s);d.setDate(d.getDate()+days);return localDate(d);}
 export const uid=()=>crypto.randomUUID();
+
+export const sourceText=(p:Product)=>p.source==='off'?'Open Food Facts':p.source==='fndds'?'USDA FoodData Central (FNDDS), справочно':p.source==='custom'?'Мои данные':'С упаковки';

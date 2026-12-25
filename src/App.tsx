@@ -1,14 +1,14 @@
 import {useEffect,useRef,useState,type FormEvent,type ReactNode} from 'react';
-import {blankValues,calculate,dateAt,decimal,format,inputNum,isPositive,keys,labels,localDate,meals,shiftDate,totals,uid,unitName,validDate,type Entry,type Goals,type Meal,type Product,type SearchResult,type Unit,type Values} from './domain';
+import {blankValues,calculate,dateAt,decimal,format,inputNum,isPositive,keys,labels,localDate,meals,shiftDate,sourceText,totals,uid,unitName,validDate,type Entry,type Goals,type Meal,type Product,type SearchResult,type Unit,type Values} from './domain';
 import {normalize,parsePhrase,suggestAmount,type Parsed} from './query';
 import * as db from './storage';
+import {allDishes,searchDishes} from './dishes';
 const initials={kcal:'Энергия',protein:'Белки',fat:'Жиры',carbs:'Углеводы'};
 const mealSymbols=['☀','◐','☾','◇'];
 const empty={format:'food-diary-ru',version:1,entries:[],products:[],goals:{}} as const;
 const title=(p:Product)=>[p.brand&&(!normalize(p.name).includes(normalize(p.brand)))?p.brand:'',p.variant&&p.variant!==p.name?p.variant:''].filter(Boolean).join(' · ');
 const basisText=(p:Product)=>p.basis?`на ${decimal(p.basis.amount)} ${unitName(p.basis.unit)}`:'база не указана';
-const sourceText=(p:Product)=>p.source==='off'?'Open Food Facts':'С упаковки';
-function Source({p}:{p:Product}){return p.source==='off'&&p.url?<a href={p.url} target="_blank" rel="noopener noreferrer">{sourceText(p)} ↗</a>:<span>{sourceText(p)}</span>;}
+function Source({p}:{p:Product}){return p.url?<a href={p.url} target="_blank" rel="noopener noreferrer">{sourceText(p)} ↗</a>:<span>{sourceText(p)}</span>;}
 function Metrics({values}:{values:Values}){return <div className="metrics">{keys.map(k=><span key={k}><small>{labels[k]}</small><strong>{values[k]===null?'нет данных':format(values[k],k)+(k==='kcal'?'':' г')}</strong></span>)}</div>;}
 function Dialog({title,close,children}:{title:string;close:()=>void;children:ReactNode}){
  const ref=useRef<HTMLDialogElement>(null);
@@ -43,8 +43,8 @@ export default function App(){
   const s=suggestAmount(parsed,p,confident);const wantsMl=!s&&p.basis?.unit==='ml';
   open({type:'draft',draft:{p,date,meal,mode:'new',amount:s?decimal(s.amount):'',unit:s?.unit??(wantsMl?'ml':'g'),fromPack:s?.pack}});
  }
- function toLabel(d:Draft){const p=d.p;return {...d,p:{...p,id:p.source==='label'?p.id:'label:'+uid(),source:'label' as const,url:undefined},label:true,basisAmount:decimal(p.basis?.amount??100),basisUnit:p.basis?.unit??d.unit,values:fieldValues(p)};}
- function manual(meal:Meal,parsed:Parsed|null){open({type:'draft',draft:toLabel({p:manualProduct(parsed),date,meal,mode:'new',amount:parsed?.amount!=null?decimal(parsed.amount):'',unit:parsed?.unit??'g'})});}
+ function toLabel(d:Draft){const p=d.p;return {...d,p:{...p,id:p.source==='label'||p.source==='custom'?p.id:'label:'+uid(),source:(p.source==='fndds'||p.source==='custom'?'custom':'label') as Product['source'],url:undefined,sourceDetail:undefined},label:true,basisAmount:decimal(p.basis?.amount??100),basisUnit:p.basis?.unit??d.unit,values:fieldValues(p)};}
+ function manual(meal:Meal,parsed:Parsed|null,custom=false){open({type:'draft',draft:toLabel({p:{...manualProduct(parsed),source:custom?'custom':'label'},date,meal,mode:'new',amount:parsed?.amount!=null?decimal(parsed.amount):'',unit:parsed?.unit??'g'})});}
  const day=data.entries.filter(e=>e.date===date),sum=totals(day);
  const isToday=date===localDate();
  const d=view?.type==='draft'?view.draft:null;
@@ -62,7 +62,7 @@ export default function App(){
   <footer className="dock"><button className="primary add" disabled={!ready} onClick={()=>open({type:'search',meal:'Завтрак'})}><span aria-hidden="true">＋</span> Добавить еду</button></footer>
   {notice&&<div className="toast" role="status"><span>{notice.text}</span>{notice.undo&&<button className="text" disabled={busy} onClick={()=>void action(()=>db.saveEntry(notice.undo!,false),()=>setNotice({text:'Запись восстановлена'}))}>Отменить</button>}<button className="icon" aria-label="Скрыть уведомление" onClick={()=>setNotice(null)}>×</button></div>}
   {view?.type==='search'&&<Dialog key="search" title="Добавить еду" close={()=>open(null)}><Search meal={view.meal} online={online} products={data.products} select={select} manual={manual} favorite={p=>void action(()=>db.favorite(p))}/>{formError&&<p role="alert" className="banner">{formError}</p>}</Dialog>}
-  {d&&<Dialog key={`draft-${d.mode}-${d.label?'label':'view'}`} title={d.label?'Данные с упаковки':d.mode==='edit'?'Изменить запись':d.mode==='repeat'?'Повторить запись':'Проверьте порцию'} close={()=>{if(!busy)open(null);}}>
+  {d&&<Dialog key={`draft-${d.mode}-${d.label?'label':'view'}`} title={d.label?(d.p.source==='custom'?'Мои данные о блюде':'Данные с упаковки'):d.mode==='edit'?'Изменить запись':d.mode==='repeat'?'Повторить запись':'Проверьте порцию'} close={()=>{if(!busy)open(null);}}>
    <DraftForm draft={d} update={patch=>setView({type:'draft',draft:{...d,...patch}})} error={formError} busy={busy} onLabel={()=>open({type:'draft',draft:toLabel(d)})} onReview={p=>open({type:'draft',draft:{...d,p,unit:d.unit,fromPack:false,label:false}})} onSave={(p,amount)=>{
     const e:Entry={id:d.mode==='edit'?d.entry!.id:uid(),date:d.date,meal:d.meal,amount,unit:d.unit,productId:p.id,snapshot:p};
     void action(()=>db.saveEntry(e,d.mode==='new'||(d.mode==='edit'&&p.id!==d.entry?.productId)),()=>{setDate(e.date);open(null);setNotice({text:d.mode==='edit'?'Изменения сохранены':'Еда добавлена'});});
@@ -75,18 +75,22 @@ export default function App(){
  </main>;
 }
 function download(filename:string,text:string,contentType:string){const url=URL.createObjectURL(new Blob([text],{type:contentType}));const a=document.createElement('a');a.href=url;a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60_000);}
-function Search({meal,online,products,select,manual,favorite}:{meal:Meal;online:boolean;products:db.Backup['products'];select:(p:Product,m:Meal,q:Parsed|null,c:boolean)=>void;manual:(m:Meal,q:Parsed|null)=>void;favorite:(p:Product)=>void}){
- const [target,setTarget]=useState(meal),[raw,setRaw]=useState(''),[code,setCode]=useState(''),[barcode,setBarcode]=useState(false);
+function Search({meal,online,products,select,manual,favorite}:{meal:Meal;online:boolean;products:db.Backup['products'];select:(p:Product,m:Meal,q:Parsed|null,c:boolean)=>void;manual:(m:Meal,q:Parsed|null,custom?:boolean)=>void;favorite:(p:Product)=>void}){
+ const [target,setTarget]=useState(meal),[raw,setRaw]=useState(''),[code,setCode]=useState(''),[mode,setMode]=useState<'all'|'dishes'|'barcode'>('all');
+ const barcode=mode==='barcode';
+ const [dishResults,setDishResults]=useState<Product[]|null>(null);
  const [result,setResult]=useState<{state:'idle'|'loading'|'empty'|'found'|'offline'|'unavailable'|'limited'|'invalid';products?:Product[]}>({state:'idle'});
  const request=useRef<AbortController|null>(null);
  useEffect(()=>()=>request.current?.abort(),[]);
  const parsed=raw.trim()?parsePhrase(raw):null;
- function reset(){request.current?.abort();setResult({state:'idle'});}
+ function reset(){request.current?.abort();setResult({state:'idle'});setDishResults(null);}
  const displayParsed=!barcode&&parsed&&(parsed.amount!=null||parsed.packCount!=null||parsed.variant);
  async function search(e:FormEvent){
   e.preventDefault();request.current?.abort();
   const query=barcode?code.trim():parsed?.search;
+  if(!query&&!raw.trim()&&mode==='dishes'){setDishResults(allDishes());return;}
   if(!query||(barcode&&!/^(?:\d{8}|\d{12,14})$/.test(query))){setResult({state:'invalid'});return;}
+  if(!barcode){const dishes=searchDishes(query);setDishResults(dishes);if(mode==='dishes'){setResult({state:'idle'});return;}}
   if(!navigator.onLine){setResult({state:'offline'});return;}
   const ac=new AbortController();request.current=ac;
   const timer=setTimeout(()=>{ac.abort();setResult({state:navigator.onLine?'unavailable':'offline'});},8000);
@@ -96,22 +100,25 @@ function Search({meal,online,products,select,manual,favorite}:{meal:Meal;online:
    if(!r.ok){setResult({state:r.status===429?'limited':r.status===400?'invalid':'unavailable'});return;}
    const payload:SearchResult=await r.json();if(ac.signal.aborted)return;
    if(!payload.products.length)setResult({state:'empty'});
-   else if(payload.confident&&payload.products.length===1)select(payload.products[0],target,barcode?null:parsed,true);
+   else if(payload.confident&&payload.products.length===1&&(barcode||!searchDishes(query).length))select(payload.products[0],target,barcode?null:parsed,true);
    else setResult({state:'found',products:payload.products});
   }catch{if(!ac.signal.aborted)setResult({state:navigator.onLine?'unavailable':'offline'});}finally{clearTimeout(timer);}
  }
+ const shownDishes=dishResults??(mode==='dishes'&&!raw.trim()?allDishes():[]);
  const saved=[...products].sort((a,b)=>b.lastUsed-a.lastUsed);
  const lists=[['Избранное',saved.filter(x=>x.favorite)],['Недавние',saved.filter(x=>!x.favorite&&x.lastUsed>0)]] as const;
- return <><label>Приём пищи<select value={target} onChange={e=>{reset();setTarget(e.target.value as Meal);}}>{meals.map(m=><option key={m}>{m}</option>)}</select></label>
- <form onSubmit={search} className="stack"><label>{barcode?'Штрихкод':'Что вы съели?'}{barcode?<input inputMode="numeric" maxLength={14} value={code} onChange={e=>{reset();setCode(e.target.value);}} placeholder="Цифры под штрихкодом"/>:<input type="search" maxLength={140} value={raw} onChange={e=>{reset();setRaw(e.target.value);}} placeholder="Например: пачка 30 г сухариков" autoComplete="off"/>}</label>
+ return <><div className="search-tabs" role="group" aria-label="Режим поиска">{([['all','Все'],['dishes','Блюда'],['barcode','По штрихкоду']] as const).map(([value,text])=><button key={value} type="button" className={mode===value?'primary':'secondary'} aria-pressed={mode===value} onClick={()=>{reset();setMode(value);}}>{text}</button>)}</div><label>Приём пищи<select value={target} onChange={e=>{reset();setTarget(e.target.value as Meal);}}>{meals.map(m=><option key={m}>{m}</option>)}</select></label>
+ <form onSubmit={search} className="stack"><label>{barcode?'Штрихкод':'Что вы съели?'}{barcode?<input inputMode="numeric" maxLength={14} value={code} onChange={e=>{reset();setCode(e.target.value);}} placeholder="Цифры под штрихкодом"/>:<input type="search" maxLength={140} value={raw} onChange={e=>{reset();setRaw(e.target.value);}} placeholder={mode==='dishes'?'Например: 250 г борща':'Например: 250 г борща или сухарики'} autoComplete="off"/>}</label>
  {displayParsed&&<p className="hint">{[parsed.name!==parsed.kind&&parsed.name,parsed.kind,parsed.variant,parsed.amount!=null&&`${decimal(parsed.amount)} ${unitName(parsed.unit!)}`,parsed.amount==null&&'Количество потребуется подтвердить'].filter(Boolean).join(' · ')}</p>}
- <div className="button-row"><button className="primary" type="submit" disabled={result.state==='loading'}>{result.state==='loading'?'Ищем…':'Найти'}</button><button type="button" className="secondary" onClick={()=>{reset();setBarcode(!barcode);}}>{barcode?'По названию':'По штрихкоду'}</button></div></form>
- <button className="secondary full" onClick={()=>manual(target,barcode?null:parsed)}>Ввести с упаковки</button>
- {!online&&<p className="banner" role="status">Нет интернета. Можно выбрать сохранённый продукт или ввести данные с упаковки.</p>}
+ <button className="primary full" type="submit" disabled={result.state==='loading'}>{result.state==='loading'?'Ищем…':'Найти'}</button></form>
+ <button className="secondary full" onClick={()=>manual(target,barcode?null:parsed,mode==='dishes')}>{mode==='dishes'?'Ввести свои КБЖУ':'Ввести с упаковки'}</button>
+ {shownDishes.length>0&&<section className="results"><h3>Готовые блюда · справочно</h3><p className="hint">КБЖУ зависят от рецепта. Выберите вариант с похожим составом.</p>{shownDishes.map(p=><button type="button" className="result" key={p.id} onClick={()=>select(p,target,parsed,false)}><b>{p.name}</b><small>{title(p)}</small><small>{basisText(p)} · USDA FNDDS</small><Metrics values={p.values}/></button>)}</section>}
+ {mode==='dishes'&&dishResults?.length===0&&<p className="banner" role="status">В справочнике нет такого блюда. Попробуйте другое название или внесите свои данные.</p>}
+ {!online&&<p className="banner" role="status">Нет интернета. Справочник блюд и сохранённые продукты доступны офлайн.</p>}
  {result.state==='loading'&&<p className="hint" role="status">Запрашиваем Open Food Facts…</p>}
  {result.state==='invalid'&&<p className="banner" role="alert">{barcode?'Введите 8, 12, 13 или 14 цифр штрихкода.':'Укажите название или бренд для поиска.'}</p>}
- {result.state==='empty'&&<p className="banner" role="status">Ничего не найдено. Уточните название, попробуйте штрихкод или введите данные с упаковки.</p>}
- {(result.state==='offline'||result.state==='unavailable'||result.state==='limited')&&<p className="banner" role="status">{result.state==='offline'?'Нет интернета.':result.state==='limited'?'Слишком много запросов. Попробуйте примерно через минуту.':'Каталог временно недоступен.'} Можно использовать сохранённый продукт или данные с упаковки.</p>}
+ {result.state==='empty'&&<p className="banner" role="status">{dishResults?.length?'Товары в Open Food Facts не найдены. Справочные блюда показаны выше.':'Ничего не найдено. Уточните название, попробуйте штрихкод или введите данные с упаковки.'}</p>}
+ {(result.state==='offline'||result.state==='unavailable'||result.state==='limited')&&<p className="banner" role="status">{result.state==='offline'?'Нет интернета: поиск по Open Food Facts недоступен.':result.state==='limited'?'Слишком много запросов. Попробуйте примерно через минуту.':'Каталог временно недоступен.'} Можно использовать сохранённый продукт или данные с упаковки.</p>}
  {result.state==='found'&&<section className="results"><h3>Выберите товар</h3><p className="hint">Сверьте вариант и КБЖУ с упаковкой. Данные каталога добавляют участники.</p>{result.products?.map((p,i)=><button type="button" className="result" key={`${p.id}-${i}`} onClick={()=>select(p,target,barcode?null:parsed,false)}><b>{p.name}</b><small>{[title(p),p.barcode].filter(Boolean).join(' · ')}</small><small>{basisText(p)} · Open Food Facts</small><Metrics values={p.values}/></button>)}</section>}
  {lists.map(([name,items])=>items.length>0&&<section className="results" key={name}><h3>{name}</h3>{items.slice(0,name==='Избранное'?items.length:20).map(({product:p,favorite:isFav})=><div className="saved" key={p.id}><button className="saved-pick" onClick={()=>select(p,target,barcode?null:parsed,false)}><b>{p.name}</b><small>{[title(p),sourceText(p)].filter(Boolean).join(' · ')}</small></button><button className="icon star" aria-label={isFav?`Убрать из избранного: ${p.name}`:`В избранное: ${p.name}`} onClick={()=>favorite(p)}>{isFav?'★':'☆'}</button></div>)}</section>)}
  <p className="hint">Каталог: <a href="https://world.openfoodfacts.org/" target="_blank" rel="noreferrer">Open Food Facts</a> · <a href="https://opendatacommons.org/licenses/odbl/1.0/" target="_blank" rel="noreferrer">ODbL</a>. Поиск не отправляет историю, цели или съеденное количество.</p>
@@ -132,15 +139,16 @@ function DraftForm({draft:d,update,error,busy,onLabel,onReview,onSave,onRemove,o
   onSave(p,portion);
  }
  return <form className="stack" onSubmit={submit}>
- {d.label?<><p className="hint">Перепишите КБЖУ с этикетки. Для значений на порцию укажите её размер в г или мл. Исправления сохраняются как ваш личный продукт.</p>
+ {d.label?<><p className="hint">{p.source==='custom'?'Введите свои значения КБЖУ.':'Перепишите КБЖУ с этикетки.'} Для значений на порцию укажите её размер в г или мл. Исправления сохраняются как ваш личный продукт.</p>
  <label>Название<input value={p.name} maxLength={250} onChange={e=>update({p:{...p,name:e.target.value}})}/></label>
  <div className="two"><label>Бренд<input value={p.brand} maxLength={250} onChange={e=>update({p:{...p,brand:e.target.value}})}/></label><label>Вкус / вариант<input value={p.variant} maxLength={250} onChange={e=>update({p:{...p,variant:e.target.value}})}/></label></div>
  <div className="two"><label>Размер базы<input inputMode="decimal" value={d.basisAmount} onChange={e=>update({basisAmount:e.target.value})}/></label><label>Единица базы<select value={d.basisUnit} onChange={e=>{const unit=e.target.value as Unit;update({basisUnit:unit,unit,amount:d.unit===unit?d.amount:''});}}><option value="g">г</option><option value="ml">мл</option></select></label></div>
  <div className="two">{keys.map(k=><label key={k}>{labels[k]}{k!=='kcal'?', г':''}<input inputMode="decimal" value={d.values![k]} placeholder="нет данных" onChange={e=>update({values:{...d.values!,[k]:e.target.value}})}/></label>)}</div><button className="primary full" type="submit">Проверить порцию</button></>:
- <><div className="product-head"><div><h3>{p.name}</h3>{title(p)&&<p>{title(p)}</p>}<p>Источник: <Source p={p}/></p></div>{favorite&&<button type="button" className="icon star" disabled={busy} aria-label={isFavorite?'Убрать из избранного':'В избранное'} onClick={favorite}>{isFavorite?'★':'☆'}</button>}</div>
+ <><div className="product-head"><div><h3>{p.name}</h3>{title(p)&&<p>{title(p)}</p>}<p>Источник: <Source p={p}/></p>{p.sourceDetail&&<p>{p.sourceDetail}</p>}</div>{favorite&&<button type="button" className="icon star" disabled={busy} aria-label={isFavorite?'Убрать из избранного':'В избранное'} onClick={favorite}>{isFavorite?'★':'☆'}</button>}</div>
  <div className="box"><p>КБЖУ {basisText(p)}</p><Metrics values={p.values}/></div>
  {(!p.basis||keys.some(k=>p.values[k]===null))&&<p className="banner" role="status">В каталоге не хватает значений или неясна база. Дополните данные с упаковки, чтобы сохранить полную запись.</p>}
- <button type="button" className="text" onClick={onLabel}>Уточнить по упаковке</button>
+ {p.source==='fndds'&&<p className="banner">Это справочная оценка, а не точные КБЖУ вашего блюда. Проверьте состав варианта и введите вес порции вручную, если он не указан.</p>}
+ <button type="button" className="text" onClick={onLabel}>{p.source==='fndds'||p.source==='custom'?'Уточнить КБЖУ вручную':'Уточнить по упаковке'}</button>
  <div className="two"><label>Дата<input type="date" value={d.date} onChange={e=>update({date:e.target.value})}/></label><label>Приём пищи<select value={d.meal} onChange={e=>update({meal:e.target.value as Meal})}>{meals.map(m=><option key={m}>{m}</option>)}</select></label></div>
  <div className="two"><label>Сколько съели<input inputMode="decimal" value={d.amount} placeholder="Введите количество" onChange={e=>update({amount:e.target.value,fromPack:false})}/></label><label>Единица<select value={d.unit} onChange={e=>update({unit:e.target.value as Unit,amount:'',fromPack:false})}><option value="g">г</option><option value="ml">мл</option></select></label></div>
  {d.fromPack&&<p className="hint">Подставлен вес с карточки каталога. Проверьте его на упаковке.</p>}
