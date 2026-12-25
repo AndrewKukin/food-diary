@@ -1,0 +1,4 @@
+build:
+  dockerfile: Dockerfile
+run:
+  containerPort: 4173
