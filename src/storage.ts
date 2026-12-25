@@ -30,7 +30,7 @@ const id=(x:unknown)=>typeof x==='string'&&/^[\w:-]{1,120}$/.test(x);
 const offUrl=(x:unknown)=>typeof x==='string'&&/^https:\/\/world\.openfoodfacts\.org\/product\/\d{8,14}$/.test(x);
 function validProduct(p:unknown):p is Product{
  return record(p)&&id(p.id)&&string(p.name,250)&&!!p.name.trim()&&string(p.brand,250)&&string(p.variant,250)
- &&(p.source==='off'||p.source==='label'||p.source==='fndds'||p.source==='custom')&&(p.sourceDetail===undefined||string(p.sourceDetail,250))&&(p.url===undefined||(p.source==='fndds'?typeof p.url==='string'&&/^https:\/\/fdc\.nal\.usda\.gov\/food-search\?query=[\w.%!'()*~+-]+$/.test(p.url):offUrl(p.url)))&&(p.barcode===undefined||(typeof p.barcode==='string'&&/^\d{8,14}$/.test(p.barcode)))
+ &&(p.source==='off'||p.source==='label'||p.source==='fndds'||p.source==='table'||p.source==='custom')&&(p.sourceDetail===undefined||string(p.sourceDetail,250))&&(p.url===undefined||(p.source==='fndds'?typeof p.url==='string'&&/^https:\/\/fdc\.nal\.usda\.gov\/food-search\?query=[\w.%!'()*~+-]+$/.test(p.url):offUrl(p.url)))&&(p.barcode===undefined||(typeof p.barcode==='string'&&/^\d{8,14}$/.test(p.barcode)))
  &&(p.packGrams===undefined||isPositive(p.packGrams))&&(p.basis===null||(record(p.basis)&&isPositive(p.basis.amount)&&(p.basis.unit==='g'||p.basis.unit==='ml')))
  &&record(p.values)&&keys.every(k=>{const v=(p.values as Record<string,unknown>)[k];return v===null||isNumber(v);});
 }

@@ -1,6 +1,7 @@
 import rows from './fndds.generated.json';
 import {type Product} from './domain';
 import {normalize} from './query';
+import {searchTableDishes,tableDishes} from './table';
 
 const fdcSearchUrl='https://fdc.nal.usda.gov/food-search?query=';
 const dishes=rows.map(row=>({
@@ -10,9 +11,9 @@ const dishes=rows.map(row=>({
 }));
 
 // Full aliases only: matching «плов» inside «плов со свининой» would be misleading.
-export const allDishes=()=>dishes.map(row=>row.product);
+export const allDishes=()=>[...dishes.map(row=>row.product),...tableDishes()];
 
 export function searchDishes(query:string):Product[]{
  const key=normalize(query).replace(/^(?:порция|тарелка|съел|съела)\s+/u,'');
- return dishes.filter(row=>row.aliases.has(key)).map(row=>row.product);
+ return [...dishes.filter(row=>row.aliases.has(key)).map(row=>row.product),...searchTableDishes(key)];
 }

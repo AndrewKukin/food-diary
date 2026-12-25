@@ -3,6 +3,7 @@ import {blankValues,calculate,dateAt,decimal,format,inputNum,isPositive,keys,lab
 import {normalize,parsePhrase,suggestAmount,type Parsed} from './query';
 import * as db from './storage';
 import {allDishes,searchDishes} from './dishes';
+import {allAlcohol,searchAlcohol,tableBasisNote} from './table';
 const initials={kcal:'Энергия',protein:'Белки',fat:'Жиры',carbs:'Углеводы'};
 const mealSymbols=['☀','◐','☾','◇'];
 const empty={format:'food-diary-ru',version:1,entries:[],products:[],goals:{}} as const;
@@ -74,23 +75,38 @@ export default function App(){
   }}/></Dialog>}
  </main>;
 }
+function previewDishes(){
+ const items=allDishes();
+ const preferred=['Пельмени','Яичница глазунья','Омлет','Блины','Борщ овощной без мяса'];
+ const selected=preferred.map(name=>items.find(p=>p.name===name)).filter((p):p is Product=>!!p);
+ return [...selected,...items.filter(p=>!selected.some(x=>x.id===p.id))].slice(0,5);
+}
+function previewAlcohol(){
+ const items=allAlcohol();
+ const preferred=['Водка','Пиво','Вино белое сухое','Вино красное сухое','Коньяк'];
+ const selected=preferred.map(name=>items.find(p=>p.name===name)).filter((p):p is Product=>!!p);
+ return [...selected,...items.filter(p=>!selected.some(x=>x.id===p.id))].slice(0,5);
+}
 function download(filename:string,text:string,contentType:string){const url=URL.createObjectURL(new Blob([text],{type:contentType}));const a=document.createElement('a');a.href=url;a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60_000);}
 function Search({meal,online,products,select,manual,favorite}:{meal:Meal;online:boolean;products:db.Backup['products'];select:(p:Product,m:Meal,q:Parsed|null,c:boolean)=>void;manual:(m:Meal,q:Parsed|null,custom?:boolean)=>void;favorite:(p:Product)=>void}){
- const [target,setTarget]=useState(meal),[raw,setRaw]=useState(''),[code,setCode]=useState(''),[mode,setMode]=useState<'all'|'dishes'|'barcode'>('all');
+ const [target,setTarget]=useState(meal),[raw,setRaw]=useState(''),[code,setCode]=useState(''),[mode,setMode]=useState<'all'|'dishes'|'alcohol'|'barcode'>('all');
  const barcode=mode==='barcode';
- const [dishResults,setDishResults]=useState<Product[]|null>(null);
+ const localOnly=mode==='dishes'||mode==='alcohol';
+ const [localResults,setLocalResults]=useState<Product[]|null>(null);
+ const [alcoholResults,setAlcoholResults]=useState<Product[]|null>(null);
  const [result,setResult]=useState<{state:'idle'|'loading'|'empty'|'found'|'offline'|'unavailable'|'limited'|'invalid';products?:Product[]}>({state:'idle'});
  const request=useRef<AbortController|null>(null);
  useEffect(()=>()=>request.current?.abort(),[]);
  const parsed=raw.trim()?parsePhrase(raw):null;
- function reset(){request.current?.abort();setResult({state:'idle'});setDishResults(null);}
+ function reset(){request.current?.abort();setResult({state:'idle'});setLocalResults(null);setAlcoholResults(null);}
  const displayParsed=!barcode&&parsed&&(parsed.amount!=null||parsed.packCount!=null||parsed.variant);
  async function search(e:FormEvent){
   e.preventDefault();request.current?.abort();
   const query=barcode?code.trim():parsed?.search;
-  if(!query&&!raw.trim()&&mode==='dishes'){setDishResults(allDishes());return;}
+  if(!query&&!raw.trim()&&mode==='dishes'){setLocalResults(previewDishes());return;}
+  if(!query&&!raw.trim()&&mode==='alcohol'){setLocalResults(previewAlcohol());return;}
   if(!query||(barcode&&!/^(?:\d{8}|\d{12,14})$/.test(query))){setResult({state:'invalid'});return;}
-  if(!barcode){const dishes=searchDishes(query);setDishResults(dishes);if(mode==='dishes'){setResult({state:'idle'});return;}}
+  if(!barcode){const local=mode==='alcohol'?searchAlcohol(query):searchDishes(query);setLocalResults(local);setAlcoholResults(mode==='all'?searchAlcohol(query):null);if(localOnly){setResult({state:'idle'});return;}}
   if(!navigator.onLine){setResult({state:'offline'});return;}
   const ac=new AbortController();request.current=ac;
   const timer=setTimeout(()=>{ac.abort();setResult({state:navigator.onLine?'unavailable':'offline'});},8000);
@@ -100,24 +116,26 @@ function Search({meal,online,products,select,manual,favorite}:{meal:Meal;online:
    if(!r.ok){setResult({state:r.status===429?'limited':r.status===400?'invalid':'unavailable'});return;}
    const payload:SearchResult=await r.json();if(ac.signal.aborted)return;
    if(!payload.products.length)setResult({state:'empty'});
-   else if(payload.confident&&payload.products.length===1&&(barcode||!searchDishes(query).length))select(payload.products[0],target,barcode?null:parsed,true);
+   else if(payload.confident&&payload.products.length===1&&(barcode||(!searchDishes(query).length&&!searchAlcohol(query).length)))select(payload.products[0],target,barcode?null:parsed,true);
    else setResult({state:'found',products:payload.products});
   }catch{if(!ac.signal.aborted)setResult({state:navigator.onLine?'unavailable':'offline'});}finally{clearTimeout(timer);}
  }
- const shownDishes=dishResults??(mode==='dishes'&&!raw.trim()?allDishes():[]);
+ const shownDishes=mode==='dishes'?(localResults??(!raw.trim()?previewDishes():[])):mode==='all'?(localResults??[]):[];
+ const shownAlcohol=mode==='alcohol'?(localResults??(!raw.trim()?previewAlcohol():[])):(mode==='all'?alcoholResults??[]:[]);
  const saved=[...products].sort((a,b)=>b.lastUsed-a.lastUsed);
  const lists=[['Избранное',saved.filter(x=>x.favorite)],['Недавние',saved.filter(x=>!x.favorite&&x.lastUsed>0)]] as const;
- return <><div className="search-tabs" role="group" aria-label="Режим поиска">{([['all','Все'],['dishes','Блюда'],['barcode','По штрихкоду']] as const).map(([value,text])=><button key={value} type="button" className={mode===value?'primary':'secondary'} aria-pressed={mode===value} onClick={()=>{reset();setMode(value);}}>{text}</button>)}</div><label>Приём пищи<select value={target} onChange={e=>{reset();setTarget(e.target.value as Meal);}}>{meals.map(m=><option key={m}>{m}</option>)}</select></label>
- <form onSubmit={search} className="stack"><label>{barcode?'Штрихкод':'Что вы съели?'}{barcode?<input inputMode="numeric" maxLength={14} value={code} onChange={e=>{reset();setCode(e.target.value);}} placeholder="Цифры под штрихкодом"/>:<input type="search" maxLength={140} value={raw} onChange={e=>{reset();setRaw(e.target.value);}} placeholder={mode==='dishes'?'Например: 250 г борща':'Например: 250 г борща или сухарики'} autoComplete="off"/>}</label>
+ return <><div className="search-tabs" role="group" aria-label="Режим поиска">{([['all','Все'],['dishes','Блюда'],['alcohol','Алкоголь'],['barcode','По штрихкоду']] as const).map(([value,text])=><button key={value} type="button" className={mode===value?'primary':'secondary'} aria-pressed={mode===value} onClick={()=>{reset();setMode(value);}}>{text}</button>)}</div><label>Приём пищи<select value={target} onChange={e=>{reset();setTarget(e.target.value as Meal);}}>{meals.map(m=><option key={m}>{m}</option>)}</select></label>
+ <form onSubmit={search} className="stack"><label>{barcode?'Штрихкод':'Что вы съели?'}{barcode?<input inputMode="numeric" maxLength={14} value={code} onChange={e=>{reset();setCode(e.target.value);}} placeholder="Цифры под штрихкодом"/>:<input type="search" maxLength={140} value={raw} onChange={e=>{reset();setRaw(e.target.value);}} placeholder={mode==='dishes'?'Например: 250 г пельменей или яичницы':mode==='alcohol'?'Например: 150 мл вина или пива':'Например: 250 г борща или сухарики'} autoComplete="off"/>}</label>
  {displayParsed&&<p className="hint">{[parsed.name!==parsed.kind&&parsed.name,parsed.kind,parsed.variant,parsed.amount!=null&&`${decimal(parsed.amount)} ${unitName(parsed.unit!)}`,parsed.amount==null&&'Количество потребуется подтвердить'].filter(Boolean).join(' · ')}</p>}
  <button className="primary full" type="submit" disabled={result.state==='loading'}>{result.state==='loading'?'Ищем…':'Найти'}</button></form>
- <button className="secondary full" onClick={()=>manual(target,barcode?null:parsed,mode==='dishes')}>{mode==='dishes'?'Ввести свои КБЖУ':'Ввести с упаковки'}</button>
- {shownDishes.length>0&&<section className="results"><h3>Готовые блюда · справочно</h3><p className="hint">КБЖУ зависят от рецепта. Выберите вариант с похожим составом.</p>{shownDishes.map(p=><button type="button" className="result" key={p.id} onClick={()=>select(p,target,parsed,false)}><b>{p.name}</b><small>{title(p)}</small><small>{basisText(p)} · USDA FNDDS</small><Metrics values={p.values}/></button>)}</section>}
- {mode==='dishes'&&dishResults?.length===0&&<p className="banner" role="status">В справочнике нет такого блюда. Попробуйте другое название или внесите свои данные.</p>}
- {!online&&<p className="banner" role="status">Нет интернета. Справочник блюд и сохранённые продукты доступны офлайн.</p>}
+ <button className="secondary full" onClick={()=>manual(target,barcode?null:parsed,mode==='dishes'||mode==='alcohol')}>{mode==='dishes'||mode==='alcohol'?'Ввести свои КБЖУ':'Ввести с упаковки'}</button>
+ {shownDishes.length>0&&<section className="results"><h3>Готовые блюда · справочно</h3><p className="hint">КБЖУ зависят от рецепта. Выберите вариант с похожим составом. {tableBasisNote}</p>{shownDishes.map(p=><button type="button" className="result" key={p.id} onClick={()=>select(p,target,parsed,false)}><b>{p.name}</b><small>{title(p)}</small><small>{basisText(p)} · {sourceText(p)}</small><Metrics values={p.values}/></button>)}</section>}
+ {shownAlcohol.length>0&&<section className="results"><h3>Алкоголь · справочно</h3><p className="hint">Значения из загруженной таблицы; алкогольные напитки рассчитаны на 100 мл. {tableBasisNote}</p>{shownAlcohol.map(p=><button type="button" className="result" key={p.id} onClick={()=>select(p,target,parsed,false)}><b>{p.name}</b><small>{basisText(p)} · {sourceText(p)}</small><Metrics values={p.values}/></button>)}</section>}
+ {(mode==='dishes'||mode==='alcohol')&&localResults?.length===0&&<p className="banner" role="status">{mode==='dishes'?'В справочнике нет такого блюда.':'В справочнике нет такого напитка.'} Попробуйте другое название или внесите свои данные.</p>}
+ {!online&&<p className="banner" role="status">Нет интернета. Справочники блюд и алкоголя, а также сохранённые продукты доступны офлайн.</p>}
  {result.state==='loading'&&<p className="hint" role="status">Запрашиваем Open Food Facts…</p>}
  {result.state==='invalid'&&<p className="banner" role="alert">{barcode?'Введите 8, 12, 13 или 14 цифр штрихкода.':'Укажите название или бренд для поиска.'}</p>}
- {result.state==='empty'&&<p className="banner" role="status">{dishResults?.length?'Товары в Open Food Facts не найдены. Справочные блюда показаны выше.':'Ничего не найдено. Уточните название, попробуйте штрихкод или введите данные с упаковки.'}</p>}
+ {result.state==='empty'&&<p className="banner" role="status">{localResults?.length?'Товары в Open Food Facts не найдены. Справочные блюда показаны выше.':'Ничего не найдено. Уточните название, попробуйте штрихкод или введите данные с упаковки.'}</p>}
  {(result.state==='offline'||result.state==='unavailable'||result.state==='limited')&&<p className="banner" role="status">{result.state==='offline'?'Нет интернета: поиск по Open Food Facts недоступен.':result.state==='limited'?'Слишком много запросов. Попробуйте примерно через минуту.':'Каталог временно недоступен.'} Можно использовать сохранённый продукт или данные с упаковки.</p>}
  {result.state==='found'&&<section className="results"><h3>Выберите товар</h3><p className="hint">Сверьте вариант и КБЖУ с упаковкой. Данные каталога добавляют участники.</p>{result.products?.map((p,i)=><button type="button" className="result" key={`${p.id}-${i}`} onClick={()=>select(p,target,barcode?null:parsed,false)}><b>{p.name}</b><small>{[title(p),p.barcode].filter(Boolean).join(' · ')}</small><small>{basisText(p)} · Open Food Facts</small><Metrics values={p.values}/></button>)}</section>}
  {lists.map(([name,items])=>items.length>0&&<section className="results" key={name}><h3>{name}</h3>{items.slice(0,name==='Избранное'?items.length:20).map(({product:p,favorite:isFav})=><div className="saved" key={p.id}><button className="saved-pick" onClick={()=>select(p,target,barcode?null:parsed,false)}><b>{p.name}</b><small>{[title(p),sourceText(p)].filter(Boolean).join(' · ')}</small></button><button className="icon star" aria-label={isFav?`Убрать из избранного: ${p.name}`:`В избранное: ${p.name}`} onClick={()=>favorite(p)}>{isFav?'★':'☆'}</button></div>)}</section>)}

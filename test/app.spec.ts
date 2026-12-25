@@ -70,3 +70,28 @@ test('ready dishes search and confirmation work offline with recipe variants',as
  await expect(page.getByText("Еда добавлена")).toBeVisible();
  await page.reload();await expect(page.getByRole('button',{name:/Овсяная каша на воде/})).toBeVisible();
 });
+
+
+test('user-table dishes and alcohol are searchable offline; default lists stay at five items',async({page,context})=>{
+ await page.goto('/');await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
+ await context.setOffline(true);await page.reload();await add(page);
+ const input=page.getByLabel('Что вы съели?');
+ const find=page.getByRole('button',{name:'Найти',exact:true});
+ await page.getByRole('button',{name:'Блюда',exact:true}).click();
+ await expect(page.locator('button.result')).toHaveCount(5);
+ await expect(page.getByRole('button',{name:/^Пельмени/})).toBeVisible();
+ await expect(page.getByRole('button',{name:/^Яичница глазунья/})).toBeVisible();
+ await input.fill('200 г пельменей');await find.click();
+ await page.locator('button.result').filter({hasText:'Пельмени'}).first().click();
+ await expect(amount(page)).toHaveValue('200');
+ await page.getByRole('button',{name:'Записать в дневник'}).click();
+ await expect(page.getByText('Еда добавлена')).toBeVisible();
+ await add(page);await page.getByRole('button',{name:'Алкоголь',exact:true}).click();
+ await expect(page.locator('button.result')).toHaveCount(5);
+ await input.fill('150 мл вина');await find.click();
+ await expect(page.getByRole('heading',{name:'Алкоголь · справочно'})).toBeVisible();
+ await page.getByRole('button',{name:/^Вино белое сухое/}).click();
+ await expect(amount(page)).toHaveValue('150');
+ await page.getByRole('button',{name:'Записать в дневник'}).click();
+ await expect(page.getByText('Еда добавлена')).toBeVisible();
+});
